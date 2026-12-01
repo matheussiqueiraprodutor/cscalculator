@@ -178,6 +178,52 @@
     const fragment=xml(`<p:pic xmlns:p="${P}" xmlns:a="${A}" xmlns:r="${R}"><p:nvPicPr><p:cNvPr id="${id}" name="Conteúdo Hive Pro ${index}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${Math.round(area.x+(area.w-w)/2)}" y="${Math.round(area.y+(area.h-h)/2)}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`);
     one(d,'spTree').append(d.importNode(fragment.documentElement,true));zip.file(path,serialize(d));zip.file(relPath,serialize(rels));
   }
+  function compactAerialRows(rows,limit){
+    const source=(rows||[]).map(r=>({
+      nome:String(r.nome||''),
+      qty:Number(r.qty||0),
+      pesoUnit:Number(r.pesoUnit||0),
+      packed:false
+    }));
+    if(source.length<=limit)return source;
+
+    // Primeiro, junta somente linhas realmente equivalentes: mesmo nome e
+    // mesmo peso unitário. Isso preserva integralmente peso e quantidade.
+    const merged=[];
+    for(const row of source){
+      const same=merged.find(x=>!x.packed&&x.nome===row.nome&&Math.abs(x.pesoUnit-row.pesoUnit)<=0.0005);
+      if(same)same.qty+=row.qty;
+      else merged.push({...row});
+    }
+    if(merged.length<=limit)return merged;
+
+    const fmt=n=>Number(n||0).toLocaleString('pt-BR',{maximumFractionDigits:3});
+    const label=r=>r.packed?r.nome:(r.nome+': '+fmt(r.qty)+'×'+fmt(r.pesoUnit)+'kg');
+
+    // Se ainda houver mais linhas do que o modelo comporta, agrupa apenas o
+    // mínimo necessário. O nome da linha agrupada mantém nome, quantidade e
+    // peso unitário dos itens originais. A linha passa a ter qtd=1 e peso
+    // unitário igual à soma dos pesos totais, portanto as fórmulas do memorial
+    // continuam chegando exatamente ao mesmo peso total da estrutura.
+    while(merged.length>limit){
+      let ai=0,bi=1,best=Infinity;
+      for(let i=0;i<merged.length;i++)for(let j=i+1;j<merged.length;j++){
+        const score=label(merged[i]).length+label(merged[j]).length;
+        if(score<best){best=score;ai=i;bi=j;}
+      }
+      const a=merged[ai],b=merged[bi];
+      const high=Math.max(ai,bi),low=Math.min(ai,bi);
+      merged.splice(high,1);merged.splice(low,1);
+      merged.push({
+        nome:label(a)+' + '+label(b),
+        qty:1,
+        pesoUnit:(a.qty*a.pesoUnit)+(b.qty*b.pesoUnit),
+        packed:true
+      });
+    }
+    return merged;
+  }
+
   async function memorial(kind){
     const solo=kind==='solo',structures=(solo?buildSoloEstruturas():buildAereoEstruturas()).filter(est=>est.rows.some(row=>Number(row.qty)>0));
     if(!structures.length)return null;
@@ -186,10 +232,11 @@
     if(solo){sheet=sheet.replace(/<mergeCells([^>]*)>/,'<mergeCells$1><mergeCell ref="B3:C3"/><mergeCell ref="B4:C4"/>').replace('<c r="C4" s="2"/>','<c r="C4" s="9"/>');}
     const row=solo?4:5;for(const [col,value] of [['B',cab.evento],['D',cab.local],['G',cab.dataEvento],['H',cab.dataMontagem],[solo?'J':'I',cab.sala]])sheet=artSetString(sheet,col+row,value);
     structures.forEach((est,i)=>{const slot=solo?soloSlot(i):aereoSlot(i);
-      if(est.rows.length>slot.eqRows)throw Error('Há equipamentos demais em '+est.titulo+'. O modelo Excel não comporta todos; exportação interrompida para não omitir dados.');
+      const rows=solo?est.rows:compactAerialRows(est.rows,slot.eqRows);
+      if(rows.length>slot.eqRows)throw Error('Há equipamentos demais em '+est.titulo+'. O modelo Excel não comporta todos; exportação interrompida para não omitir dados.');
       sheet=artSetString(sheet,slot.title,' ESTRUTURA '+(solo?String(i+1).padStart(2,'0'):i+1)+' — '+est.titulo);
       sheet=artSetNumber(sheet,solo?slot.area:slot.pontos,solo?est.area:est.pontos);
-      est.rows.forEach((r,j)=>{const line=slot.eqStart+j;sheet=artSetString(sheet,slot.nameCol+line,r.nome);sheet=artSetNumber(sheet,slot.qtyCol+line,r.qty);sheet=artSetNumber(sheet,slot.unitCol+line,Number((r.pesoUnit||0).toFixed(3)));});
+      rows.forEach((r,j)=>{const line=slot.eqStart+j;sheet=artSetString(sheet,slot.nameCol+line,r.nome);sheet=artSetNumber(sheet,slot.qtyCol+line,r.qty);sheet=artSetNumber(sheet,slot.unitCol+line,Number((r.pesoUnit||0).toFixed(3)));});
     });
     zip.file('xl/worksheets/sheet1.xml',sheet);
     const regions=structures.map((_,i)=>{
