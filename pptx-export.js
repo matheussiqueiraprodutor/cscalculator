@@ -248,7 +248,8 @@
   async function logistics(){
     const state=JSON.parse(localStorage.getItem('hivepro_logistica_veiculos_v1')||'null');
     if(!state?.vehicles?.length)return null;
-    if(state.event&&cabRead().evento&&state.event.trim()!==cabRead().evento.trim())throw Error('A logística salva pertence a outro evento. Atualize o evento na área de Logística antes de exportar.');
+    const normEvent=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+    if(state.event&&cabRead().evento&&normEvent(state.event)!==normEvent(cabRead().evento))throw Error('A logística salva pertence a outro evento. Atualize o evento na área de Logística antes de exportar.');
     const frame=document.createElement('iframe');frame.style.cssText='position:fixed;left:-20000px;top:0;width:1500px;height:1000px;border:0';
     const loaded=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=()=>reject(Error('Não foi possível abrir a logística.'));});
     frame.src='logistica.html';document.body.append(frame);
